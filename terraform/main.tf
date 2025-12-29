@@ -457,6 +457,14 @@ resource "aws_ecs_task_definition" "app" {
         {
           name  = "OIDC_SECRET"
           value = var.oidc_secret
+        },
+        {
+          name  = "OIDC_AUTH_SERVER_URL"
+          value = var.deploy_keycloak ? "http://${aws_lb.main.dns_name}/realms/kie" : var.external_oidc_url
+        },
+        {
+          name  = "SERVICE_URL"
+          value = "http://${aws_lb.main.dns_name}"
         }
       ]
 
@@ -562,5 +570,291 @@ resource "aws_appautoscaling_policy" "ecs_policy_memory" {
     target_value       = 80.0
     scale_in_cooldown  = 300
     scale_out_cooldown = 60
+  }
+}
+
+# ============================================================================
+# KEYCLOAK RESOURCES (conditionally created when deploy_keycloak = true)
+# ============================================================================
+
+# ECR Repository for Keycloak (with pre-configured realm)
+resource "aws_ecr_repository" "keycloak" {
+  count                = var.deploy_keycloak ? 1 : 0
+  name                 = "${var.project_name}-keycloak"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  tags = {
+    Name = "${var.project_name}-keycloak-ecr"
+  }
+}
+
+# ECR Lifecycle Policy for Keycloak
+resource "aws_ecr_lifecycle_policy" "keycloak" {
+  count      = var.deploy_keycloak ? 1 : 0
+  repository = aws_ecr_repository.keycloak[0].name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep last 5 images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 5
+        }
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+}
+
+# CloudWatch Log Group for Keycloak
+resource "aws_cloudwatch_log_group" "keycloak" {
+  count             = var.deploy_keycloak ? 1 : 0
+  name              = "/ecs/${var.project_name}-keycloak"
+  retention_in_days = 7
+
+  tags = {
+    Name = "${var.project_name}-keycloak-logs"
+  }
+}
+
+# ALB Target Group for Keycloak
+resource "aws_lb_target_group" "keycloak" {
+  count       = var.deploy_keycloak ? 1 : 0
+  name        = "${var.project_name}-kc-tg"
+  port        = 8080
+  protocol    = "HTTP"
+  vpc_id      = aws_vpc.main.id
+  target_type = "ip"
+
+  health_check {
+    enabled             = true
+    healthy_threshold   = 2
+    interval            = 30
+    matcher             = "200"
+    path                = "/health/ready"
+    port                = "traffic-port"
+    protocol            = "HTTP"
+    timeout             = 5
+    unhealthy_threshold = 3
+  }
+
+  deregistration_delay = 30
+
+  tags = {
+    Name = "${var.project_name}-keycloak-tg"
+  }
+}
+
+# ALB Listener Rule for Keycloak - /realms/* path
+resource "aws_lb_listener_rule" "keycloak_realms" {
+  count        = var.deploy_keycloak ? 1 : 0
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.keycloak[0].arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/realms/*"]
+    }
+  }
+}
+
+# ALB Listener Rule for Keycloak - /admin/* path (Keycloak admin console)
+resource "aws_lb_listener_rule" "keycloak_admin" {
+  count        = var.deploy_keycloak ? 1 : 0
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 11
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.keycloak[0].arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/admin/*"]
+    }
+  }
+}
+
+# ALB Listener Rule for Keycloak - /resources/* path (static resources)
+resource "aws_lb_listener_rule" "keycloak_resources" {
+  count        = var.deploy_keycloak ? 1 : 0
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 12
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.keycloak[0].arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/resources/*"]
+    }
+  }
+}
+
+# ALB Listener Rule for Keycloak - /js/* path (JavaScript)
+resource "aws_lb_listener_rule" "keycloak_js" {
+  count        = var.deploy_keycloak ? 1 : 0
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 13
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.keycloak[0].arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/js/*"]
+    }
+  }
+}
+
+# ECS Task Definition for Keycloak
+resource "aws_ecs_task_definition" "keycloak" {
+  count                    = var.deploy_keycloak ? 1 : 0
+  family                   = "${var.project_name}-keycloak"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = var.keycloak_task_cpu
+  memory                   = var.keycloak_task_memory
+  execution_role_arn       = aws_iam_role.ecs_task_execution_role.arn
+  task_role_arn            = aws_iam_role.ecs_task_role.arn
+
+  container_definitions = jsonencode([
+    {
+      name      = "keycloak"
+      image     = "${aws_ecr_repository.keycloak[0].repository_url}:latest"
+      essential = true
+
+      portMappings = [
+        {
+          containerPort = 8080
+          protocol      = "tcp"
+        }
+      ]
+
+      environment = [
+        {
+          name  = "KC_PROXY"
+          value = "edge"
+        },
+        {
+          name  = "KC_HOSTNAME_STRICT"
+          value = "false"
+        },
+        {
+          name  = "KC_HOSTNAME_STRICT_HTTPS"
+          value = "false"
+        },
+        {
+          name  = "KC_HTTP_ENABLED"
+          value = "true"
+        },
+        {
+          name  = "KEYCLOAK_ADMIN"
+          value = "admin"
+        },
+        {
+          name  = "KEYCLOAK_ADMIN_PASSWORD"
+          value = var.keycloak_admin_password
+        },
+        {
+          name  = "KC_HEALTH_ENABLED"
+          value = "true"
+        },
+        {
+          name  = "KC_DB"
+          value = "postgres"
+        },
+        {
+          name  = "KC_DB_URL"
+          value = "jdbc:postgresql://${aws_db_instance.postgres.endpoint}/keycloak"
+        },
+        {
+          name  = "KC_DB_USERNAME"
+          value = var.db_username
+        },
+        {
+          name  = "KC_DB_PASSWORD"
+          value = var.db_password
+        }
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.keycloak[0].name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "keycloak"
+        }
+      }
+
+      healthCheck = {
+        command     = ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080; echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3 | grep -q 'UP' && exit 0 || exit 1"]
+        interval    = 30
+        timeout     = 10
+        retries     = 3
+        startPeriod = 120
+      }
+    }
+  ])
+
+  tags = {
+    Name = "${var.project_name}-keycloak-task-def"
+  }
+}
+
+# ECS Service for Keycloak
+resource "aws_ecs_service" "keycloak" {
+  count           = var.deploy_keycloak ? 1 : 0
+  name            = "${var.project_name}-keycloak-service"
+  cluster         = aws_ecs_cluster.main.id
+  task_definition = aws_ecs_task_definition.keycloak[0].arn
+  desired_count   = 1
+
+  # Use Fargate Spot for cost savings
+  capacity_provider_strategy {
+    capacity_provider = "FARGATE_SPOT"
+    weight            = 100
+    base              = 0
+  }
+
+  network_configuration {
+    security_groups  = [aws_security_group.ecs_tasks.id]
+    subnets          = aws_subnet.private[*].id
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.keycloak[0].arn
+    container_name   = "keycloak"
+    container_port   = 8080
+  }
+
+  depends_on = [
+    aws_lb_listener.http,
+    aws_iam_role_policy_attachment.ecs_task_execution_role_policy,
+    aws_db_instance.postgres
+  ]
+
+  tags = {
+    Name = "${var.project_name}-keycloak-service"
   }
 }

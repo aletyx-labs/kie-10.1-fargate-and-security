@@ -47,3 +47,39 @@ output "cloudwatch_log_group" {
   description = "CloudWatch log group name"
   value       = aws_cloudwatch_log_group.app.name
 }
+
+output "aws_region" {
+  description = "AWS region"
+  value       = var.aws_region
+}
+
+# Keycloak outputs (only when deployed)
+output "keycloak_url" {
+  description = "URL for Keycloak"
+  value       = var.deploy_keycloak ? "http://${aws_lb.main.dns_name}/admin" : "N/A - Using external IdP"
+}
+
+output "keycloak_realm_url" {
+  description = "Keycloak realm URL for OIDC"
+  value       = var.deploy_keycloak ? "http://${aws_lb.main.dns_name}/realms/kie" : var.external_oidc_url
+}
+
+output "keycloak_ecr_repository_url" {
+  description = "URL of the Keycloak ECR repository"
+  value       = var.deploy_keycloak ? aws_ecr_repository.keycloak[0].repository_url : "N/A"
+}
+
+output "keycloak_service_name" {
+  description = "Name of the Keycloak ECS service"
+  value       = var.deploy_keycloak ? aws_ecs_service.keycloak[0].name : "N/A"
+}
+
+output "keycloak_log_group" {
+  description = "CloudWatch log group for Keycloak"
+  value       = var.deploy_keycloak ? aws_cloudwatch_log_group.keycloak[0].name : "N/A"
+}
+
+output "deploy_keycloak" {
+  description = "Whether Keycloak is deployed as part of this stack"
+  value       = var.deploy_keycloak
+}

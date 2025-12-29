@@ -212,3 +212,208 @@ public class ProcessTest {
 }
 
 ```
+
+---
+
+## AWS ECS/Fargate Deployment
+
+This lab includes complete infrastructure-as-code for deploying to AWS ECS/Fargate with integrated Keycloak authentication.
+
+### Architecture
+
+```
+                    ┌─────────────────────────────────────────────────────┐
+                    │                    AWS Cloud                         │
+                    │                                                       │
+┌──────────┐        │  ┌─────────────┐      ┌────────────────────────────┐│
+│  Client  │───────────│     ALB     │──────│      ECS Fargate           ││
+└──────────┘        │  │  (Port 80)  │      │  ┌──────────┐  ┌────────┐  ││
+                    │  └─────────────┘      │  │ Keycloak │  │KIE App │  ││
+                    │        │              │  └────┬─────┘  └───┬────┘  ││
+                    │        │              └───────│────────────│───────┘│
+                    │        │                      │            │        │
+                    │  ┌─────────────────────────────────────────────────┐│
+                    │  │              RDS PostgreSQL                      ││
+                    │  │        (shared by Keycloak and KIE)             ││
+                    │  └─────────────────────────────────────────────────┘│
+                    └─────────────────────────────────────────────────────┘
+```
+
+### Prerequisites
+
+| Tool | Version | Installation |
+|------|---------|--------------|
+| AWS CLI | v2+ | `brew install awscli` |
+| Terraform | 1.0+ | `brew install terraform` |
+| Docker | With buildx | [Docker Desktop](https://docker.com) |
+| jq | Any | `brew install jq` |
+
+AWS account with programmatic access configured (`aws configure`).
+
+### Quick Start
+
+#### Option A: Full Deployment (with Keycloak) - Recommended
+
+This option deploys everything including Keycloak with pre-configured users and realm.
+
+```bash
+# 1. Configure deployment
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+# Edit terraform/terraform.tfvars - update db_password at minimum
+
+# 2. Deploy everything
+./scripts/deploy.sh
+```
+
+#### Option B: Using External IdP
+
+If you have an existing Keycloak, Okta, Auth0, or other OIDC provider:
+
+```bash
+# 1. Configure deployment
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+
+# 2. Edit terraform/terraform.tfvars:
+#    - Set deploy_keycloak = false
+#    - Set external_oidc_url = "https://your-idp.com/realms/your-realm"
+#    - Set oidc_secret = "your-client-secret"
+
+# 3. Deploy
+./scripts/deploy.sh
+```
+
+### Configuration
+
+Edit `terraform/terraform.tfvars`:
+
+```hcl
+aws_region   = "us-east-1"
+project_name = "kogito-foureyes"
+
+# Database
+db_password = "YourSecurePassword123!"   # CHANGE THIS!
+
+# Keycloak deployment
+deploy_keycloak         = true           # Set false for external IdP
+keycloak_admin_password = "admin"        # Keycloak admin password
+
+# OIDC
+oidc_secret = "secret"                   # Client secret (pre-configured in realm)
+```
+
+### Test Users (when using deployed Keycloak)
+
+| Username | Password | Roles |
+|----------|----------|-------|
+| jdoe | password | managers, HR, IT |
+| alex | password | managers, HR, IT |
+| alice | password | HR |
+| admin | admin | admin, managers, HR, IT |
+
+### Testing the Workflow
+
+After deployment completes (~5 minutes for services to become healthy):
+
+```bash
+# Run the automated test
+./scripts/test-process.sh
+```
+
+This will:
+1. Authenticate as `jdoe`
+2. Create a travel request
+3. Complete first approval as `jdoe`
+4. Authenticate as `alex`
+5. Complete second approval as `alex` (four-eyes principle)
+
+### Accessing the Application
+
+After deployment, get the URLs:
+
+```bash
+cd terraform && terraform output
+```
+
+- **Application**: `http://<alb-dns>/travel`
+- **Swagger UI**: `http://<alb-dns>/q/swagger-ui`
+- **GraphQL UI**: `http://<alb-dns>/q/graphql-ui`
+- **Keycloak Admin**: `http://<alb-dns>/admin` (if deployed)
+
+### Monitoring
+
+```bash
+# View application logs
+aws logs tail /ecs/kogito-foureyes --follow --region us-east-1
+
+# View Keycloak logs (if deployed)
+aws logs tail /ecs/kogito-foureyes-keycloak --follow --region us-east-1
+
+# Check ECS service status
+aws ecs describe-services \
+  --cluster kogito-foureyes-cluster \
+  --services kogito-foureyes-service \
+  --region us-east-1 \
+  --query 'services[0].{status:status,running:runningCount}'
+```
+
+### Cost Estimation
+
+Using Fargate Spot and minimal resources:
+- **Estimated**: ~$40-60/month with minimal usage
+- Uses `db.t4g.micro` RDS instance
+- Uses Fargate Spot (70% discount)
+- Single task instances by default
+
+### Cleanup
+
+To destroy all resources and avoid ongoing charges:
+
+```bash
+./scripts/cleanup.sh
+```
+
+Type `yes` when prompted. This will delete **all** resources including the database.
+
+### Troubleshooting
+
+#### ECS Task Won't Start
+```bash
+# Check CloudWatch logs
+aws logs tail /ecs/kogito-foureyes --region us-east-1
+
+# Check task status
+aws ecs describe-tasks --cluster kogito-foureyes-cluster \
+  --tasks $(aws ecs list-tasks --cluster kogito-foureyes-cluster --query 'taskArns[0]' --output text) \
+  --region us-east-1
+```
+
+#### Authentication Errors
+- Verify Keycloak is healthy: `curl http://<alb>/realms/kie/.well-known/openid-configuration`
+- Check OIDC_AUTH_SERVER_URL environment variable in ECS task
+- Verify oidc_secret matches the client secret in Keycloak
+
+#### Health Check Failures
+- Allow 3-5 minutes for initial startup
+- Check `/q/health/live` endpoint manually
+- Review CloudWatch logs for startup errors
+
+### Project Structure
+
+```
+.
+├── keycloak/                    # Keycloak configuration
+│   ├── Dockerfile              # Custom Keycloak image with realm
+│   └── kie-realm.json          # Pre-configured realm with users
+├── scripts/
+│   ├── deploy.sh               # Full deployment script
+│   ├── build-and-push.sh       # Build KIE app image
+│   ├── build-and-push-keycloak.sh  # Build Keycloak image
+│   ├── test-process.sh         # Test the workflow
+│   └── cleanup.sh              # Destroy all resources
+├── terraform/
+│   ├── main.tf                 # AWS infrastructure
+│   ├── variables.tf            # Input variables
+│   ├── outputs.tf              # Output values
+│   └── terraform.tfvars.example # Example configuration
+└── src/                        # Java application source
+```

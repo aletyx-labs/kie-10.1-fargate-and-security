@@ -1,27 +1,37 @@
 #!/bin/bash
 
 # Build and push Docker image to ECR
-# Usage: ./scripts/build-and-push.sh
+# Gets configuration from Terraform outputs
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+
 echo "================================================"
-echo "Building and pushing Docker image to ECR"
+echo "Building and pushing KIE app image to ECR"
 echo "================================================"
 
-# Get AWS account ID and region
-AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-AWS_REGION=${AWS_REGION:-us-east-1}
-PROJECT_NAME=${PROJECT_NAME:-kogito-foureyes}
+# Get configuration from Terraform
+cd "$PROJECT_DIR/terraform"
 
-# ECR repository URL
-ECR_REPO="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${PROJECT_NAME}"
+ECR_REPO=$(terraform output -raw ecr_repository_url 2>/dev/null || echo "")
+AWS_REGION=$(terraform output -raw aws_region 2>/dev/null || echo "us-east-1")
+
+cd "$PROJECT_DIR"
+
+if [ -z "$ECR_REPO" ]; then
+    echo "ERROR: Could not get ECR repository URL from Terraform."
+    echo "Please run 'terraform apply' first to create the infrastructure."
+    exit 1
+fi
+
+AWS_ACCOUNT_ID=$(echo "$ECR_REPO" | cut -d'.' -f1)
 
 echo ""
 echo "Configuration:"
 echo "  AWS Account: ${AWS_ACCOUNT_ID}"
 echo "  AWS Region:  ${AWS_REGION}"
-echo "  Project:     ${PROJECT_NAME}"
 echo "  ECR Repo:    ${ECR_REPO}"
 echo ""
 
@@ -32,13 +42,13 @@ aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS 
 # Build Docker image for linux/amd64 (required by ECS Fargate)
 echo ""
 echo "Building Docker image for linux/amd64..."
-docker buildx build --platform linux/amd64 -t ${PROJECT_NAME}:latest --load .
+docker buildx build --platform linux/amd64 -t kie-app:latest --load .
 
 # Tag image for ECR
 echo ""
 echo "Tagging image for ECR..."
-docker tag ${PROJECT_NAME}:latest ${ECR_REPO}:latest
-docker tag ${PROJECT_NAME}:latest ${ECR_REPO}:$(git rev-parse --short HEAD 2>/dev/null || echo "manual")
+docker tag kie-app:latest ${ECR_REPO}:latest
+docker tag kie-app:latest ${ECR_REPO}:$(git rev-parse --short HEAD 2>/dev/null || echo "manual")
 
 # Push to ECR
 echo ""
