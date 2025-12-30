@@ -81,3 +81,37 @@ variable "oidc_secret" {
   sensitive   = true
   default     = "secret"
 }
+
+# Keycloak Deployment Configuration
+variable "deploy_keycloak" {
+  description = "Whether to deploy Keycloak as part of this stack. Set to false if using external IdP."
+  type        = bool
+  default     = true
+}
+
+variable "keycloak_admin_password" {
+  description = "Keycloak admin console password"
+  type        = string
+  sensitive   = true
+  default     = "admin"
+}
+
+variable "keycloak_task_cpu" {
+  description = "CPU units for Keycloak task (1 vCPU = 1024)"
+  type        = string
+  default     = "512"
+}
+
+variable "keycloak_task_memory" {
+  description = "Memory for Keycloak task in MB"
+  type        = string
+  default     = "1024"
+}
+
+# External OIDC Configuration (when deploy_keycloak = false)
+variable "external_oidc_url" {
+  description = "External OIDC auth server URL (only used when deploy_keycloak = false)"
+  type        = string
+  default     = ""
+}
+

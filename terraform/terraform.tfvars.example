@@ -13,16 +13,41 @@ db_password = "ChangeThisPasswordInProduction!"  # Change this!
 # Options: db.t4g.micro (cheapest), db.t4g.small, db.t3.micro
 db_instance_class = "db.t4g.micro"
 
-# ECS Task Configuration
+# ECS Task Configuration for KIE Application
 # 512 CPU + 1024 MB = ~$0.02/hour with Fargate Spot (70% discount)
 task_cpu    = "512"
 task_memory = "1024"
 
-# Scaling Configuration
+# Scaling Configuration for KIE Application
 desired_count = 1
 min_capacity  = 1
 max_capacity  = 4
 
-# OIDC/Keycloak Configuration
-# Get this from Keycloak admin console: Clients → kie-app → Credentials tab
-oidc_secret = "secret"  # Change this to your actual client secret!
+# ============================================================================
+# KEYCLOAK CONFIGURATION
+# ============================================================================
+
+# Set to true to deploy Keycloak as part of this stack (recommended for labs)
+# Set to false if using your own external IdP (Okta, Auth0, existing Keycloak, etc.)
+deploy_keycloak = true
+
+# Keycloak admin password (only used when deploy_keycloak = true)
+keycloak_admin_password = "admin"  # Change this for production!
+
+# Keycloak ECS Task Configuration
+keycloak_task_cpu    = "512"
+keycloak_task_memory = "1024"
+
+# ============================================================================
+# OIDC CLIENT CONFIGURATION
+# ============================================================================
+
+# OIDC client secret for the kie-app client
+# When deploy_keycloak = true: Use "secret" (pre-configured in realm)
+# When deploy_keycloak = false: Get this from your IdP's client configuration
+oidc_secret = "secret"
+
+# External OIDC URL (only used when deploy_keycloak = false)
+# Example: "https://your-keycloak.example.com/realms/kie"
+# Example: "https://your-okta-domain.okta.com/oauth2/default"
+external_oidc_url = ""
