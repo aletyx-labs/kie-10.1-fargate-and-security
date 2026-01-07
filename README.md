@@ -9,13 +9,14 @@ This repository contains a complete Four Eyes approval workflow application with
 1. [Architecture Overview](#architecture-overview)
 2. [Why We Build These Images](#why-we-build-these-images)
 3. [ECS Deployment Components](#ecs-deployment-components)
-4. [Configuration Reference](#configuration-reference)
-5. [URL and Endpoint Reference](#url-and-endpoint-reference)
-6. [Script Reference](#script-reference)
-7. [Deployment Steps](#deployment-steps)
-8. [Troubleshooting](#troubleshooting)
-9. [Service Management](#service-management)
-10. [Lab Instructions](#lab-instructions-four-eyes-principle)
+4. [Prerequisites](#prerequisites)
+5. [Configuration Reference](#configuration-reference)
+6. [URL and Endpoint Reference](#url-and-endpoint-reference)
+7. [Script Reference](#script-reference)
+8. [Deployment Steps](#deployment-steps)
+9. [Troubleshooting](#troubleshooting)
+10. [Service Management](#service-management)
+11. [Lab Instructions](#lab-instructions-four-eyes-principle)
 
 ---
 
@@ -158,6 +159,44 @@ Each service is configured with:
 - **Health checks** on `/q/health/ready` or `/health/ready`
 - **Auto-restart** on failure
 - **CloudWatch logging**
+
+---
+
+## Prerequisites
+
+Before deploying this infrastructure, you need:
+
+### 1. AWS Account and CLI
+- AWS account with appropriate permissions (EC2, RDS, ECS, ALB, Route53, ACM)
+- AWS CLI configured: `aws configure`
+- Terraform installed (version >= 1.0)
+
+### 2. Domain and SSL Certificates
+This deployment uses HTTPS with AWS Certificate Manager (ACM). You need ACM certificates for your domains:
+
+```bash
+# Example: Request certificates via ACM (must validate via DNS or email)
+aws acm request-certificate \
+  --domain-name kie.example.com \
+  --validation-method DNS \
+  --region us-east-1
+
+aws acm request-certificate \
+  --domain-name keycloak.example.com \
+  --validation-method DNS \
+  --region us-east-1
+
+aws acm request-certificate \
+  --domain-name console.example.com \
+  --validation-method DNS \
+  --region us-east-1
+```
+
+**Note:** The Terraform configuration expects ACM certificates to already exist and be validated. Update the certificate domain names in `terraform/main.tf` (lines 17-29) to match your domains.
+
+### 3. Route53 Hosted Zone
+- A Route53 hosted zone for your domain
+- DNS records will be created automatically or can be added manually after deployment
 
 ---
 
@@ -538,6 +577,61 @@ RUNTIME_TOOLS_MANAGEMENT_CONSOLE_OIDC_CLIENT_CLIENT_ID=kie-management-console
 quarkus.oidc.connection-delay=30s
 quarkus.oidc.connection-retry-count=5
 ```
+
+### SSL Certificate Name Mismatch (ERR_CERT_COMMON_NAME_INVALID)
+
+**Symptom:** Browser shows certificate error or wrong domain in certificate
+
+**Cause:** DNS cache pointing to old ALB, receiving wrong certificate
+
+**Solution:**
+```bash
+# Clear DNS cache (macOS)
+sudo dscacheutil -flushcache
+sudo killall -HUP mDNSResponder
+
+# Clear DNS cache (Linux)
+sudo systemd-resolve --flush-caches
+
+# Or add temporary /etc/hosts entries:
+sudo nano /etc/hosts
+# Add (get IPs from ALB DNS names):
+54.157.243.69 kie.aletyx.dev
+3.213.206.166 keycloak.aletyx.dev
+18.204.36.49 console.aletyx.dev
+```
+
+### DNS Not Resolving After Deployment
+
+**Symptom:** DNS_PROBE_FINISHED_NXDOMAIN or connection timeout
+
+**Cause:** DNS records not updated or not propagated
+
+**Solution:**
+```bash
+# Get current ALB DNS names
+cd terraform
+terraform output -json | jq -r '{kie: .kie_app_alb_dns.value, kc: .keycloak_alb_dns.value, mc: .management_console_alb_dns.value}'
+
+# Verify Route53 records point to correct ALBs
+aws route53 list-resource-record-sets --hosted-zone-id YOUR_ZONE_ID \
+  --query 'ResourceRecordSets[?Type==`A`]'
+
+# Wait 5-60 minutes for DNS propagation
+# Or use /etc/hosts as temporary workaround
+```
+
+### HTTP 401 Unauthorized on Application Access
+
+**Symptom:** Plain "HTTP ERROR 401" page instead of Keycloak login redirect
+
+**Cause:** OIDC authentication flow not triggering properly
+
+**Solution:**
+1. Access Management Console first: https://console.aletyx.dev/
+2. This should redirect to Keycloak login
+3. After logging in, try accessing main app again
+4. Verify KIE app logs show successful OIDC connection
 
 ### ECS Tasks Keep Restarting
 
