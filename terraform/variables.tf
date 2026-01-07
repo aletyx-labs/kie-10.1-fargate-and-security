@@ -115,3 +115,22 @@ variable "external_oidc_url" {
   default     = ""
 }
 
+# Domain Configuration for ACM Certificates
+variable "kie_app_domain" {
+  description = "Domain for KIE application (must have ACM certificate)"
+  type        = string
+  default     = "kie.aletyx.dev"
+}
+
+variable "management_console_domain" {
+  description = "Domain for Management Console (must have ACM certificate)"
+  type        = string
+  default     = "console.aletyx.dev"
+}
+
+variable "keycloak_domain" {
+  description = "Domain for Keycloak (must have ACM certificate, only used when deploy_keycloak=true)"
+  type        = string
+  default     = "keycloak.aletyx.dev"
+}
+

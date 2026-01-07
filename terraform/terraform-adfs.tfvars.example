@@ -1,0 +1,79 @@
+# =============================================================================
+# ADFS Parallel Deployment Configuration
+# =============================================================================
+# This configuration creates a parallel deployment using ADFS instead of Keycloak
+# Copy this to terraform-adfs.tfvars and update with your values
+
+# =============================================================================
+# AWS Configuration
+# =============================================================================
+aws_region   = "us-east-1"
+project_name = "kogito-foureyes-adfs"    # DIFFERENT name to avoid conflicts
+
+# =============================================================================
+# Domain Configuration (ACM certificates must exist for these domains)
+# =============================================================================
+kie_app_domain            = "kie-adfs.aletyx.dev"
+management_console_domain = "console-adfs.aletyx.dev"
+# keycloak_domain not needed when deploy_keycloak = false
+
+# =============================================================================
+# Database Configuration (RDS PostgreSQL)
+# =============================================================================
+# Uses separate RDS instance for ADFS deployment
+db_name           = "kogito"
+db_username       = "kie"
+db_password       = "ChangeThisPasswordInProduction!"  # CHANGE THIS!
+db_instance_class = "db.t4g.micro"                     # Smallest instance (~$15/mo)
+
+# =============================================================================
+# ADFS Configuration
+# =============================================================================
+# Disable built-in Keycloak, use external ADFS
+deploy_keycloak = false
+
+# External OIDC configuration for ADFS
+# Format: https://adfs.yourdomain.com/adfs/oauth2
+# OR: https://adfs.yourdomain.com/adfs/.well-known/openid-configuration
+external_oidc_url = "https://adfs.yourdomain.com/adfs/oauth2"
+
+# OIDC client secret (configured in ADFS)
+oidc_secret = "your-adfs-client-secret"
+
+# =============================================================================
+# KIE Application Configuration
+# =============================================================================
+task_cpu         = "512"   # 0.5 vCPU
+task_memory      = "1024"  # 1 GB RAM
+desired_count    = 1       # Number of tasks
+min_capacity     = 1       # Min tasks for auto-scaling
+max_capacity     = 4       # Max tasks for auto-scaling
+
+# =============================================================================
+# NOTES FOR ADFS DEPLOYMENT
+# =============================================================================
+# 1. You'll need separate ACM certificates for:
+#    - kie-adfs.yourdomain.com
+#    - console-adfs.yourdomain.com
+#
+# 2. Update terraform/main.tf ACM certificate domains (lines 17-29) OR
+#    create a separate main-adfs.tf with ADFS-specific domains
+#
+# 3. ADFS Client Configuration Requirements:
+#    - Client ID: kie-app
+#    - Client Secret: (set in oidc_secret above)
+#    - Redirect URIs:
+#      - https://kie-adfs.yourdomain.com/*
+#      - https://console-adfs.yourdomain.com/*
+#    - Scopes: openid, profile, email
+#    - Token endpoint auth: client_secret_post or client_secret_basic
+#
+# 4. ADFS must provide these claims in JWT:
+#    - sub (subject/username)
+#    - preferred_username
+#    - email
+#    - groups (for role-based access)
+#
+# 5. Role Mapping:
+#    - Map ADFS groups to KIE roles (managers, IT, HR)
+#    - Users need "managers" role to approve in Four Eyes workflow

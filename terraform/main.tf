@@ -15,17 +15,18 @@ provider "aws" {
 
 # Data sources for existing ACM certificates
 data "aws_acm_certificate" "kie_app" {
-  domain   = "kie.aletyx.dev"
+  domain   = var.kie_app_domain
   statuses = ["ISSUED"]
 }
 
 data "aws_acm_certificate" "keycloak" {
-  domain   = "keycloak.aletyx.dev"
+  count    = var.deploy_keycloak ? 1 : 0
+  domain   = var.keycloak_domain
   statuses = ["ISSUED"]
 }
 
 data "aws_acm_certificate" "management_console" {
-  domain   = "console.aletyx.dev"
+  domain   = var.management_console_domain
   statuses = ["ISSUED"]
 }
 
@@ -823,7 +824,7 @@ resource "aws_lb_listener" "keycloak" {
   port              = "443"
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
-  certificate_arn   = data.aws_acm_certificate.keycloak.arn
+  certificate_arn   = data.aws_acm_certificate.keycloak[0].arn
 
   default_action {
     type             = "forward"

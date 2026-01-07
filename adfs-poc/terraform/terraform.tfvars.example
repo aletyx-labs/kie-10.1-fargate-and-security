@@ -1,0 +1,36 @@
+# Example terraform.tfvars for ADFS POC
+# Copy this to terraform.tfvars and customize
+
+aws_region = "us-east-1"
+
+# REQUIRED: Your EC2 key pair name for RDP access
+key_name = "your-keypair-name"
+
+# Instance size (t3.large minimum, t3.xlarge recommended for better performance)
+instance_type = "t3.large"
+
+# Restrict access to your IP (recommended)
+# Find your IP: curl ifconfig.me
+allowed_cidrs = ["0.0.0.0/0"]  # Change to ["YOUR.IP.ADDRESS/32"]
+
+# AD Domain configuration
+domain_name    = "poc.local"
+domain_netbios = "POC"
+adfs_hostname  = "YOURPOCADFS"
+
+# Leave empty to use the public IP, or set to a DNS name if you have one
+adfs_federation_name = ""
+
+# OIDC Application settings - customize for your app
+oidc_client_id = "aletyx-poc-client"
+oidc_redirect_uris = [
+  "http://localhost:8080/callback",
+  "http://localhost:8080/oauth2/callback",
+  "https://localhost:8443/callback",
+  "http://localhost:3000/api/auth/callback/adfs"
+]
+oidc_resource_id = "https://api.aletyx.local"
+
+# Test user
+test_user_upn   = "testuser@poc.local"
+test_user_email = "testuser@poc.local"
