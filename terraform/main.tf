@@ -13,6 +13,22 @@ provider "aws" {
   region = var.aws_region
 }
 
+# Data sources for existing ACM certificates
+data "aws_acm_certificate" "kie_app" {
+  domain   = "kie.aletyx.dev"
+  statuses = ["ISSUED"]
+}
+
+data "aws_acm_certificate" "keycloak" {
+  domain   = "keycloak.aletyx.dev"
+  statuses = ["ISSUED"]
+}
+
+data "aws_acm_certificate" "management_console" {
+  domain   = "console.aletyx.dev"
+  statuses = ["ISSUED"]
+}
+
 # Local values for service URLs (each service gets its own ALB with HTTPS)
 locals {
   # URLs for services - using custom domain names with HTTPS
@@ -25,6 +41,9 @@ locals {
 
   # Keycloak realm URL for OIDC - use HTTPS domain URL so browsers can redirect there
   keycloak_realm_url = var.deploy_keycloak ? "https://keycloak.aletyx.dev/realms/kie" : var.external_oidc_url
+
+  # Internal Keycloak realm URL for backend services (uses service discovery)
+  keycloak_internal_realm_url = var.deploy_keycloak ? "http://keycloak.local:8080/realms/kie" : var.external_oidc_url
 }
 
 # Data source for availability zones
@@ -360,10 +379,30 @@ resource "aws_lb_target_group" "kie_app" {
   }
 }
 
-resource "aws_lb_listener" "kie_app" {
+# HTTP listener - redirect to HTTPS
+resource "aws_lb_listener" "kie_app_http" {
   load_balancer_arn = aws_lb.kie_app.arn
   port              = "80"
   protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
+  }
+}
+
+# HTTPS listener - forward to target group
+resource "aws_lb_listener" "kie_app" {
+  load_balancer_arn = aws_lb.kie_app.arn
+  port              = "443"
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = data.aws_acm_certificate.kie_app.arn
 
   default_action {
     type             = "forward"
@@ -548,7 +587,7 @@ resource "aws_ecs_task_definition" "app" {
         },
         {
           name  = "OIDC_AUTH_SERVER_URL"
-          value = var.deploy_keycloak ? local.keycloak_realm_url : var.external_oidc_url
+          value = var.deploy_keycloak ? local.keycloak_internal_realm_url : var.external_oidc_url
         },
         {
           name  = "SERVICE_URL"
@@ -759,11 +798,32 @@ resource "aws_lb_target_group" "keycloak" {
   }
 }
 
-resource "aws_lb_listener" "keycloak" {
+# HTTP listener - redirect to HTTPS
+resource "aws_lb_listener" "keycloak_http" {
   count             = var.deploy_keycloak ? 1 : 0
   load_balancer_arn = aws_lb.keycloak[0].arn
   port              = "80"
   protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
+  }
+}
+
+# HTTPS listener - forward to target group
+resource "aws_lb_listener" "keycloak" {
+  count             = var.deploy_keycloak ? 1 : 0
+  load_balancer_arn = aws_lb.keycloak[0].arn
+  port              = "443"
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = data.aws_acm_certificate.keycloak.arn
 
   default_action {
     type             = "forward"
@@ -826,7 +886,7 @@ resource "aws_ecs_task_definition" "keycloak" {
         },
         {
           name  = "KC_DB_URL"
-          value = "jdbc:postgresql://${aws_db_instance.postgres.endpoint}/keycloak"
+          value = "jdbc:postgresql://${aws_db_instance.postgres.endpoint}/kogito"
         },
         {
           name  = "KC_DB_USERNAME"
@@ -967,10 +1027,30 @@ resource "aws_lb_target_group" "management_console" {
   }
 }
 
-resource "aws_lb_listener" "management_console" {
+# HTTP listener - redirect to HTTPS
+resource "aws_lb_listener" "management_console_http" {
   load_balancer_arn = aws_lb.management_console.arn
   port              = "80"
   protocol          = "HTTP"
+
+  default_action {
+    type = "redirect"
+
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
+  }
+}
+
+# HTTPS listener - forward to target group
+resource "aws_lb_listener" "management_console" {
+  load_balancer_arn = aws_lb.management_console.arn
+  port              = "443"
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = data.aws_acm_certificate.management_console.arn
 
   default_action {
     type             = "forward"
