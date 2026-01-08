@@ -1,0 +1,121 @@
+#!/bin/bash
+
+# Start a Four Eyes process using Azure AD authentication
+# Uses device code flow for authentication
+#
+# SETUP:
+# 1. Copy this file: cp start-process-azuread.sh.example start-process-azuread.sh
+# 2. Fill in your Azure AD credentials below
+# 3. Run: chmod +x start-process-azuread.sh && ./start-process-azuread.sh
+
+# Configuration - FILL THESE IN
+KIE_URL="https://kie-adfs.aletyx.dev"
+TENANT_ID="YOUR_TENANT_ID"
+CLIENT_ID="YOUR_CLIENT_ID"
+CLIENT_SECRET="YOUR_CLIENT_SECRET"
+SCOPE="api://YOUR_CLIENT_ID/.default"
+
+echo "========================================"
+echo "Azure AD Four Eyes Process Starter"
+echo "========================================"
+echo ""
+
+# Step 1: Initiate device code flow
+echo "Step 1: Requesting device code..."
+DEVICE_CODE_RESPONSE=$(curl -s -X POST \
+  "https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/devicecode" \
+  -d "client_id=${CLIENT_ID}" \
+  -d "scope=${SCOPE}")
+
+USER_CODE=$(echo "$DEVICE_CODE_RESPONSE" | jq -r '.user_code')
+DEVICE_CODE=$(echo "$DEVICE_CODE_RESPONSE" | jq -r '.device_code')
+VERIFICATION_URI=$(echo "$DEVICE_CODE_RESPONSE" | jq -r '.verification_uri')
+EXPIRES_IN=$(echo "$DEVICE_CODE_RESPONSE" | jq -r '.expires_in')
+INTERVAL=$(echo "$DEVICE_CODE_RESPONSE" | jq -r '.interval')
+
+if [ "$USER_CODE" = "null" ]; then
+    echo "Error: Failed to get device code"
+    echo "$DEVICE_CODE_RESPONSE" | jq '.'
+    exit 1
+fi
+
+echo ""
+echo "Please authenticate:"
+echo "  1. Go to: $VERIFICATION_URI"
+echo "  2. Enter code: $USER_CODE"
+echo "  3. This code expires in ${EXPIRES_IN} seconds"
+echo ""
+echo "Waiting for authentication..."
+
+# Step 2: Poll for token
+MAX_ATTEMPTS=$((EXPIRES_IN / INTERVAL))
+ATTEMPT=0
+
+while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+    sleep $INTERVAL
+    ATTEMPT=$((ATTEMPT + 1))
+
+    TOKEN_RESPONSE=$(curl -s -X POST \
+      "https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/token" \
+      -d "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
+      -d "client_id=${CLIENT_ID}" \
+      -d "device_code=${DEVICE_CODE}")
+
+    ACCESS_TOKEN=$(echo "$TOKEN_RESPONSE" | jq -r '.access_token')
+    ERROR=$(echo "$TOKEN_RESPONSE" | jq -r '.error')
+
+    if [ "$ACCESS_TOKEN" != "null" ]; then
+        echo "✓ Authentication successful!"
+        break
+    elif [ "$ERROR" != "authorization_pending" ]; then
+        echo "Error: $ERROR"
+        echo "$TOKEN_RESPONSE" | jq '.'
+        exit 1
+    fi
+
+    echo "Still waiting... (attempt $ATTEMPT/$MAX_ATTEMPTS)"
+done
+
+if [ "$ACCESS_TOKEN" = "null" ]; then
+    echo "Error: Authentication timed out"
+    exit 1
+fi
+
+# Step 3: Start process with token
+echo ""
+echo "Step 2: Starting Four Eyes process..."
+echo ""
+
+RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+  "${KIE_URL}/fourey" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  -d '{
+    "name": "Test Four Eyes Process"
+  }')
+
+HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+BODY=$(echo "$RESPONSE" | sed '$d')
+
+echo "HTTP Status: $HTTP_CODE"
+echo ""
+
+if [ "$HTTP_CODE" = "201" ]; then
+  echo "✓ Process started successfully!"
+  echo ""
+  PROCESS_ID=$(echo "$BODY" | jq -r '.id')
+  echo "Process ID: $PROCESS_ID"
+  echo ""
+  echo "Full Response:"
+  echo "$BODY" | jq '.'
+  echo ""
+else
+  echo "✗ Failed to start process"
+  echo ""
+  echo "Response:"
+  echo "$BODY" | jq '.' 2>/dev/null || echo "$BODY"
+  echo ""
+fi
+
+echo "View in Management Console: https://console-adfs.aletyx.dev"
+echo ""
