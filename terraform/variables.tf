@@ -82,6 +82,12 @@ variable "oidc_secret" {
   default     = "secret"
 }
 
+variable "oidc_client_id" {
+  description = "OIDC client ID (only used when deploy_keycloak is false)"
+  type        = string
+  default     = "kie-app"
+}
+
 # Keycloak Deployment Configuration
 variable "deploy_keycloak" {
   description = "Whether to deploy Keycloak as part of this stack. Set to false if using external IdP."
@@ -99,13 +105,13 @@ variable "keycloak_admin_password" {
 variable "keycloak_task_cpu" {
   description = "CPU units for Keycloak task (1 vCPU = 1024)"
   type        = string
-  default     = "512"
+  default     = "1024"
 }
 
 variable "keycloak_task_memory" {
   description = "Memory for Keycloak task in MB"
   type        = string
-  default     = "1024"
+  default     = "2048"
 }
 
 # External OIDC Configuration (when deploy_keycloak = false)

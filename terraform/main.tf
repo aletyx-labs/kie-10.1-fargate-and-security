@@ -33,18 +33,15 @@ data "aws_acm_certificate" "management_console" {
 # Local values for service URLs (each service gets its own ALB with HTTPS)
 locals {
   # URLs for services - using custom domain names with HTTPS
-  kie_app_url            = "https://kie.aletyx.dev"
-  keycloak_url           = var.deploy_keycloak ? "https://keycloak.aletyx.dev" : ""
-  management_console_url = "https://console.aletyx.dev"
+  kie_app_url            = "https://${var.kie_app_domain}"
+  keycloak_url           = var.deploy_keycloak ? "https://${var.keycloak_domain}" : var.external_oidc_url
+  management_console_url = "https://${var.management_console_domain}"
 
   # Internal Keycloak URL using service discovery (keycloak.local resolves within VPC)
   keycloak_internal_url = var.deploy_keycloak ? "http://keycloak.local:8080" : ""
 
   # Keycloak realm URL for OIDC - use HTTPS domain URL so browsers can redirect there
-  keycloak_realm_url = var.deploy_keycloak ? "https://keycloak.aletyx.dev/realms/kie" : var.external_oidc_url
-
-  # Internal Keycloak realm URL for backend services (uses service discovery)
-  keycloak_internal_realm_url = var.deploy_keycloak ? "http://keycloak.local:8080/realms/kie" : var.external_oidc_url
+  keycloak_realm_url = var.deploy_keycloak ? "https://${var.keycloak_domain}/realms/kie" : var.external_oidc_url
 }
 
 # Data source for availability zones
@@ -588,7 +585,11 @@ resource "aws_ecs_task_definition" "app" {
         },
         {
           name  = "OIDC_AUTH_SERVER_URL"
-          value = var.deploy_keycloak ? local.keycloak_internal_realm_url : var.external_oidc_url
+          value = var.deploy_keycloak ? local.keycloak_realm_url : var.external_oidc_url
+        },
+        {
+          name  = "OIDC_CLIENT_ID"
+          value = var.deploy_keycloak ? "kie-app" : var.oidc_client_id
         },
         {
           name  = "SERVICE_URL"
@@ -913,7 +914,7 @@ resource "aws_ecs_task_definition" "keycloak" {
       }
 
       healthCheck = {
-        command     = ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080; echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3 | grep -q 'UP' && exit 0 || exit 1"]
+        command     = ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080; echo -e 'GET /realms/master HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3 | grep -q 'HTTP/1.1' && exit 0 || exit 1"]
         interval    = 30
         timeout     = 10
         retries     = 3
@@ -1101,11 +1102,11 @@ resource "aws_ecs_task_definition" "management_console" {
         },
         {
           name  = "KOGITO_CONSOLES_KEYCLOAK_CLIENT_ID"
-          value = "kie-management-console"
+          value = var.oidc_client_id
         },
         {
           name  = "RUNTIME_TOOLS_MANAGEMENT_CONSOLE_OIDC_CLIENT_CLIENT_ID"
-          value = "kie-management-console"
+          value = var.oidc_client_id
         }
       ]
 
